@@ -1,9 +1,8 @@
 import logging
 import sys
 from typing import List, Optional
+from tables import Leads
 
-import colorama
-from colorama import Fore, Style
 from playwright.sync_api import sync_playwright, Page
 from dataclasses import dataclass, asdict
 import argparse
@@ -11,6 +10,10 @@ import platform
 import time
 import os
 import json
+
+from dataclasses import asdict
+
+from db import SessionLocal
 
 @dataclass
 class Place:
@@ -27,37 +30,7 @@ class Place:
     opens_at: str = ""
     introduction: str = ""
 
-
-LEVEL_COLORS = {
-    logging.DEBUG: Fore.CYAN,
-    logging.INFO: Fore.GREEN,
-    logging.WARNING: Fore.YELLOW,
-    logging.ERROR: Fore.RED,
-    logging.CRITICAL: Fore.RED + Style.BRIGHT,
-}
-
-
-class ColoredFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        color = LEVEL_COLORS.get(record.levelno, "")
-        level = f"{color}[{record.levelname}]{Style.RESET_ALL}"
-        ts = self.formatTime(record, self.datefmt)
-        return f"{level} {ts} : {record.getMessage()}"
-
-
-def setup_logging(level: int = logging.INFO):
-    colorama.just_fix_windows_console()
-    handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(
-        ColoredFormatter(
-            "[%(asctime)s] %(levelname)s : %(message)s", datefmt="%H:%M:%S"
-        )
-    )
-    root = logging.getLogger()
-    root.setLevel(level)
-    root.handlers.clear()
-    root.addHandler(handler)
-
+logger = logging.getLogger(__name__)
 
 def extract_text(page: Page, xpath: str) -> str:
     try:
@@ -163,7 +136,6 @@ def extract_place(page: Page) -> Place:
 
 
 def scrape_places(search_for: str, total: int) -> List[Place]:
-    setup_logging()
     logging.info(f"Starting scrape for '{search_for}' (max {total} results)")
     places: List[Place] = []
     with sync_playwright() as p:
@@ -253,6 +225,11 @@ def save_places_to_json(
     else:
         logging.warning("No data to save. DataFrame is empty.")
 
+def save_to_db(places: List[Place]):
+    logger.info("adding places to db")
+    with SessionLocal() as session:
+        session.add_all([Leads(**asdict(item)) for item in places])
+        session.commit()
 
 def places_from_tags(tags: List[str], total: int) -> List[Place]:
     logging.info(f"Processing {len(tags)} tags...")
@@ -290,8 +267,8 @@ def main():
         f"Config: search='{search_for}', total={total}, output='{output_path}', append={append}"
     )
     tags = ["dentist clinic london", "hair salon london", "clinic london"]
-    places = places_from_tags(tags, 5)
-    save_places_to_json(places, output_path, append=append)
+    places = places_from_tags(tags, 1)
+    save_to_db(places)
 
 
 if __name__ == "__main__":
